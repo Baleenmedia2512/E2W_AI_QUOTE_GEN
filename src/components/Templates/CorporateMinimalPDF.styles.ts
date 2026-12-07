@@ -676,6 +676,42 @@ export const s = StyleSheet.create({
     flexShrink: 1,
   },
 
+  /**
+   * Qty-slab package group: one SERVICE & LOCATION cell + stacked rate rows
+   * (react-pdf has no rowspan — this matches HTML UI without a mid-cell line).
+   */
+  tbodyServiceGroup: {
+    flexDirection: 'row',
+    borderTopWidth: 1,
+    borderTopColor: C.tableRowBorder,
+    borderBottomWidth: 1,
+    borderBottomColor: C.tableRowBorder,
+  },
+  tbodyServiceSpanCell: {
+    width: 100,
+    textAlign: 'left',
+    alignItems: 'flex-start',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+    borderRightWidth: 0.6,
+    borderRightColor: '#c1d2e3',
+  },
+  tbodyPackageCol: {
+    flexDirection: 'column',
+    flexGrow: 1,
+    flexShrink: 1,
+  },
+  tbodyPackageInnerRow: {
+    flexDirection: 'row',
+    minHeight: 38,
+    borderBottomWidth: 1,
+    borderBottomColor: C.tableRowBorder,
+  },
+  tbodyPackageInnerRowLast: {
+    borderBottomWidth: 0,
+  },
+
   /** Row of kebab segments that wrap inside the column */
   serviceIdWrap: {
     flexDirection: 'row',

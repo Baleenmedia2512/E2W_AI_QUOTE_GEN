@@ -20,6 +20,7 @@ import {
   isSlabPricingService,
   parseSlabServiceId,
 } from './slabPricingUtils';
+import { listQtySlabKeys, listQtySlabs } from './qtySlabPricing';
 import type { TheatreRateCardRow } from '../types/quote';
 // allocateLocalQuoteNumberSync is a non-consuming peek (draft display only).
 
@@ -142,7 +143,7 @@ function dedupeLogicalQuoteRows(
 
 /**
  * Build a complete Quote from confirm-table rows.
- * Pricing ONLY from vendor_rate_chunks (display_price + printing_and_mounting_price).
+ * Pricing ONLY from vendor_rate_chunks (display_price + printing_and_mounting_price + design_price).
  * If vendor pricing is missing → error (proposal_chunks pricing disabled).
  * Qty unit AI runs on Quote Preview only (not here).
  * @param quoteNumber Optional pre-allocated number (e.g. QT-10001).
@@ -213,14 +214,6 @@ export function buildQuoteFromConfirmedRows(
       scopedUserInput,
       durationOverrideDays: row.durationDays,
     });
-    const lineItems = buildLineItemsFromDbPricing(
-      svc,
-      isSlabPricingService(svc) ? 1 : qty,
-      scopedUserInput,
-      i,
-      row.slabKeys,
-    );
-
     if (isSlabPricingService(svc) && !theatreCardIds.has(svc.service_id)) {
       // Pass picked packages so rate card shows only what the user selected
       const card = buildTheatreRateCardRow(svc, row.slabKeys);
@@ -230,7 +223,51 @@ export function buildQuoteFromConfirmedRows(
       }
     }
 
-    const hasPricing = lineItems.some((item) => item.rate > 0);
+    const qtySlabKeysAvailable = listQtySlabKeys(
+      (svc.metadata || {}) as Record<string, unknown>,
+    );
+    const selectedQtySlabs =
+      !isSlabPricingService(svc) && qtySlabKeysAvailable.length > 0
+        ? (
+            row.slabKeys?.length
+              ? row.slabKeys
+                  .map((k) => String(k).trim().toLowerCase())
+                  .filter((k) => qtySlabKeysAvailable.includes(k))
+              : qtySlabKeysAvailable.length === 1
+                ? [qtySlabKeysAvailable[0]]
+                : qtySlabKeysAvailable.includes('slab_1')
+                  ? ['slab_1']
+                  : [qtySlabKeysAvailable[0]]
+          )
+        : [undefined as string | undefined];
+
+    const packages = selectedQtySlabs.length ? selectedQtySlabs : [undefined];
+    let packageItems: QuoteItem[] = [];
+    for (let p = 0; p < packages.length; p += 1) {
+      const qtyKey = packages[p];
+      let packageQty = isSlabPricingService(svc) ? 1 : qty;
+      if (qtyKey && !isSlabPricingService(svc)) {
+        // Each RMS qty package uses THAT slab's min_qty / rates / duration
+        // (slab_1 → 5 bus, slab_2 → 2 bus) — not a shared confirm qty on all rows.
+        const info = listQtySlabs(
+          (svc.metadata || {}) as Record<string, unknown>,
+        ).find((s) => s.key === qtyKey);
+        if (info?.minQty != null && info.minQty > 0) {
+          packageQty = info.minQty;
+        }
+      }
+      const built = buildLineItemsFromDbPricing(
+        svc,
+        packageQty,
+        scopedUserInput,
+        i * 10 + p,
+        isSlabPricingService(svc) ? row.slabKeys : undefined,
+        qtyKey,
+      );
+      packageItems = packageItems.concat(built);
+    }
+
+    const hasPricing = packageItems.some((item) => item.rate > 0);
     if (!hasPricing) {
       unresolved.push(
         `${row.service} (${row.city}) — no pricing in vendor_rate_chunks`,
@@ -239,7 +276,7 @@ export function buildQuoteFromConfirmedRows(
     }
 
     const enrichedLineItems = enrichQuoteItemsDurationFromDb(
-      lineItems,
+      packageItems,
       scopedUserInput,
       services,
     );

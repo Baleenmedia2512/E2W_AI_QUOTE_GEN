@@ -381,6 +381,9 @@ export function buildGeminiContextFromDbServices(
       if (pricing.printing_and_mounting_price) {
         lines.push(`PRINTING & MOUNTING: ₹${pricing.printing_and_mounting_price}`);
       }
+      if (pricing.design_price) {
+        lines.push(`DESIGN PRICE: ₹${pricing.design_price}`);
+      }
       if (pricing.total_price) lines.push(`TOTAL PRICE: ₹${pricing.total_price}`);
     }
 

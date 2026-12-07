@@ -3,11 +3,11 @@ import react from '@vitejs/plugin-react';
 import path from 'path';
 
 /**
- * Phase 5 cutover: Vite SPA → Next API by default.
- * Rollback: VITE_DEV_API_PROXY=http://localhost:8787 (or change default below).
- * Local disk /uploads stays on Express until MilesWeb-only; see Phase 4/5 docs.
+ * `npm run dev` starts Express (:8787) + Vite (:5173) — proxy /api there by default.
+ * Next cutover: VITE_DEV_API_PROXY=http://localhost:3000 (+ `npm run dev:next`).
+ * Local disk /uploads stays on Express; see Phase 4/5 docs.
  */
-const API_PROXY_TARGET = process.env.VITE_DEV_API_PROXY || 'http://localhost:3000';
+const API_PROXY_TARGET = process.env.VITE_DEV_API_PROXY || 'http://localhost:8787';
 const UPLOADS_PROXY_TARGET = process.env.VITE_DEV_UPLOADS_PROXY || 'http://localhost:8787';
 
 export default defineConfig({

@@ -8,6 +8,7 @@ import QuoteReviewPage from './pages/QuoteReviewPage';
 import { QuotePreviewPage } from './pages/QuotePreviewPage';
 import LoginPage from './pages/LoginPage';
 import UnauthorizedPage from './pages/UnauthorizedPage';
+import QuoteHistoryPage from './pages/QuoteHistoryPage';
 import { ErrorBoundary } from './components/ErrorBoundary/ErrorBoundary';
 import BottomNav from './components/BottomNav/BottomNav';
 import { Header } from './components/Header';
@@ -53,7 +54,8 @@ const App: React.FC = () => {
                 location.pathname === '/' ||
                 location.pathname === '/quote' ||
                 location.pathname === '/review' ||
-                location.pathname === '/preview';
+                location.pathname === '/preview' ||
+                location.pathname === '/history';
               const hideBottomNav =
                 location.pathname === '/login' ||
                 location.pathname === '/review' ||
@@ -72,6 +74,7 @@ const App: React.FC = () => {
                     <PrivateRoute exact path="/quote" component={QuotePage} />
                     <PrivateRoute exact path="/review" component={QuoteReviewPage} />
                     <PrivateRoute exact path="/preview" component={QuotePreviewPage} />
+                    <PrivateRoute exact path="/history" component={QuoteHistoryPage} />
                     
                     {/* Fallback */}
                     <Route render={() => <Redirect to="/" />} />

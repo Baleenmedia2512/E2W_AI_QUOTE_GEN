@@ -41,6 +41,7 @@ import {
   emptyReviewItem,
   enrichReviewItemFromCatalog,
   listCatalogServiceOptions,
+  listReviewRatePackages,
   reviewItemsToConfirmationRows,
   sortServicesByTypedQuery,
   splitCityLabels,
@@ -162,6 +163,13 @@ const QuoteReviewPage: React.FC = () => {
     return citiesForService(services, composer.service, composer.serviceId);
   }, [serviceChosen, composer.service, composer.serviceId, services]);
 
+  const ratePackageOptions = useMemo(() => {
+    if (!serviceChosen || !composer.serviceId) return [];
+    return listReviewRatePackages(services, composer.serviceId);
+  }, [serviceChosen, composer.serviceId, services]);
+
+  const needsRatePackage = ratePackageOptions.length >= 2;
+
   const resetComposer = () => {
     setComposer(emptyComposer());
     setServiceChosen(false);
@@ -202,6 +210,7 @@ const QuoteReviewPage: React.FC = () => {
       service: value,
       serviceId: undefined,
       cities: [],
+      slabKeys: undefined,
       minimumQuantity: undefined,
       minimumDurationDays: undefined,
     }));
@@ -209,8 +218,47 @@ const QuoteReviewPage: React.FC = () => {
     setShowSuggest(true);
   };
 
+  const resolveSlabKeysForService = (
+    serviceId: string,
+    previous?: string[],
+  ): string[] | undefined => {
+    const packages = listReviewRatePackages(services, serviceId);
+    if (!packages.length) return undefined;
+    const allowed = new Set(packages.map((p) => p.key));
+    const kept = (previous || [])
+      .map((k) => k.trim().toLowerCase())
+      .filter((k) => allowed.has(k));
+    if (kept.length) return kept;
+    // Exactly one package → auto-lock (same as chat funnel)
+    if (packages.length === 1) return [packages[0].key];
+    return undefined;
+  };
+
+  const toggleRatePackage = (key: string) => {
+    setComposer((prev) => {
+      const cur = prev.slabKeys || [];
+      const next = cur.includes(key)
+        ? cur.filter((k) => k !== key)
+        : [...cur, key];
+      return { ...prev, slabKeys: next.length ? next : undefined };
+    });
+  };
+
+  const ensureRatePackagesSelected = (): boolean => {
+    if (!needsRatePackage) return true;
+    if (composer.slabKeys && composer.slabKeys.length > 0) return true;
+    toast({
+      title: 'Select at least one rate package.',
+      status: 'warning',
+      duration: 3000,
+      isClosable: true,
+    });
+    return false;
+  };
+
   const handleServicePick = (opt: ServiceOption) => {
     const keptQty = composer.quantity;
+    const slabKeys = resolveSlabKeysForService(opt.serviceId, composer.slabKeys);
     const enriched = enrichReviewItemFromCatalog(
       {
         ...composer,
@@ -218,6 +266,7 @@ const QuoteReviewPage: React.FC = () => {
         serviceId: opt.serviceId,
         cities: [],
         durationDays: 0,
+        slabKeys,
       },
       services,
     );
@@ -235,6 +284,7 @@ const QuoteReviewPage: React.FC = () => {
         cities: [availableCities[0]],
         quantity,
         durationDays,
+        slabKeys,
       });
       setServiceChosen(true);
       setShowSuggest(false);
@@ -248,6 +298,7 @@ const QuoteReviewPage: React.FC = () => {
       cities: [],
       quantity,
       durationDays,
+      slabKeys,
     });
     setServiceChosen(true);
     setShowSuggest(false);
@@ -255,6 +306,7 @@ const QuoteReviewPage: React.FC = () => {
 
   const handleSoleLocationContinue = () => {
     if (!composer.service.trim() || !composer.cities.length) return;
+    if (!ensureRatePackagesSelected()) return;
     commitComposerToCart(composer, editingId);
     resetComposer();
   };
@@ -278,6 +330,7 @@ const QuoteReviewPage: React.FC = () => {
       });
       return;
     }
+    if (!ensureRatePackagesSelected()) return;
 
     const already = composer.cities.some((c) => c.toLowerCase() === city.toLowerCase());
 
@@ -311,6 +364,7 @@ const QuoteReviewPage: React.FC = () => {
       });
       return;
     }
+    if (!ensureRatePackagesSelected()) return;
     if (!composer.cities.length) {
       toast({
         title: 'Select at least one city for this service.',
@@ -388,7 +442,7 @@ const QuoteReviewPage: React.FC = () => {
     let finalCart = cart;
     if (serviceChosen && composer.service.trim() && composer.cities.length) {
       const folded = buildCartItem(composer);
-      const err = validateReviewDraft([folded]);
+      const err = validateReviewDraft([folded], services);
       if (err) {
         toast({ title: err, status: 'warning', duration: 4000, isClosable: true });
         return;
@@ -400,7 +454,7 @@ const QuoteReviewPage: React.FC = () => {
       }
     }
 
-    const error = validateReviewDraft(finalCart);
+    const error = validateReviewDraft(finalCart, services);
     if (error) {
       toast({ title: error, status: 'warning', duration: 4000, isClosable: true });
       return;
@@ -598,6 +652,17 @@ const QuoteReviewPage: React.FC = () => {
                                 days
                               </Text>
                             ) : null}
+                            {(item.slabKeys || []).map((key) => {
+                              const label =
+                                listReviewRatePackages(services, item.serviceId)
+                                  .find((p) => p.key === key)?.label
+                                || key.replace(/_/g, ' ');
+                              return (
+                                <Text as="span" key={key} className="quote-review-badge is-muted">
+                                  {label}
+                                </Text>
+                              );
+                            })}
                           </HStack>
                         </Box>
                         <VStack spacing={0}>
@@ -763,6 +828,48 @@ const QuoteReviewPage: React.FC = () => {
                     </FormHelperText>
                   )}
                 </FormControl>
+
+                {serviceChosen && needsRatePackage && (
+                  <FormControl isRequired>
+                    <HStack justify="space-between" mb={1}>
+                      <FormLabel fontSize="sm" fontWeight="600" color="gray.700" mb={0}>
+                        Rate packages <Text as="span" color="red.500">*</Text>
+                      </FormLabel>
+                      {(composer.slabKeys?.length || 0) > 0 && (
+                        <Text fontSize="xs" fontWeight="600" color="brand.600">
+                          {composer.slabKeys!.length} selected
+                        </Text>
+                      )}
+                    </HStack>
+                    <Wrap spacing={2}>
+                      {ratePackageOptions.map((pkg) => {
+                        const selected = (composer.slabKeys || []).includes(pkg.key);
+                        return (
+                          <WrapItem key={pkg.key}>
+                            <Button
+                              type="button"
+                              size="sm"
+                              className={`quote-review-city-chip${selected ? ' is-selected' : ''}`}
+                              leftIcon={<Icon as={FiPackage} />}
+                              borderRadius="full"
+                              variant={selected ? 'solid' : 'outline'}
+                              bg={selected ? 'brand.500' : 'white'}
+                              color={selected ? 'white' : 'gray.700'}
+                              borderColor={selected ? 'brand.500' : 'gray.200'}
+                              fontWeight={selected ? '700' : '500'}
+                              onClick={() => toggleRatePackage(pkg.key)}
+                            >
+                              {pkg.label}
+                            </Button>
+                          </WrapItem>
+                        );
+                      })}
+                    </Wrap>
+                    <FormHelperText color="gray.500">
+                      Tap one or more packages (e.g. 5 bus + 2 bus), then pick a city.
+                    </FormHelperText>
+                  </FormControl>
+                )}
 
                 {serviceChosen && (
                   <FormControl isRequired>

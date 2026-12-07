@@ -11,7 +11,7 @@ import {
   Image,
   VStack,
 } from '@chakra-ui/react';
-import { FiArrowLeft, FiArrowRight, FiDownload } from 'react-icons/fi';
+import { FiArrowLeft, FiArrowRight, FiClock, FiDownload } from 'react-icons/fi';
 import { useHistory } from 'react-router-dom';
 import { UserProfile } from '../UserProfile';
 import { useAppStore } from '../../store';
@@ -337,6 +337,25 @@ const QuoteFlowNav: React.FC<QuoteFlowNavProps> = ({
                 Preview
               </Button>
             )}
+
+            {/* Additive only — does not change download / back / chat flow */}
+            <Button
+              leftIcon={<Icon as={FiClock} boxSize={3.5} />}
+              variant="ghost"
+              color="gray.600"
+              aria-label="Quote History"
+              onClick={() => {
+                closeChatProfile();
+                history.push('/history');
+              }}
+              {...navPillProps}
+              px={{ base: 2, md: 2.5 }}
+              _hover={{ bg: 'gray.100', color: 'brand.600' }}
+            >
+              <Text as="span" display={{ base: 'none', md: 'inline' }}>
+                History
+              </Text>
+            </Button>
             <UserProfile compact />
           </HStack>
         </Flex>

@@ -509,6 +509,10 @@
 .template-corporate-minimal .items-table--exec .col-remark {
   width: 10%;
 }
+.template-corporate-minimal .items-table--exec .item-service-id[rowspan] {
+  vertical-align: middle;
+}
+
 .template-corporate-minimal .items-table--exec .item-service-id {
   text-align: left;
   word-break: keep-all;

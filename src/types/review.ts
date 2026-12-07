@@ -17,7 +17,10 @@ export interface ReviewDraftItem {
   minimumQuantity?: number;
   /** From metadata.min_days (legacy min_duration). Undefined when NA / missing. */
   minimumDurationDays?: number;
-  /** Selected slab keys for theatre multi-rate catalogs. */
+  /**
+   * Selected rate package keys (slab_1 …).
+   * Theatre multi_rate_slabs and Bus/Auto RMS qty_slabs both use this field.
+   */
   slabKeys?: string[];
 }
 

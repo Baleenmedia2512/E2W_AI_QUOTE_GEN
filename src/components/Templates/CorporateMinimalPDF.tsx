@@ -36,6 +36,7 @@ import {
   extractServiceType,
   buildExecutiveSummaryRows,
   buildPricingBreakdownLines,
+  splitItemsByQtySlabPackage,
   type ExecutiveSummaryRow,
 } from '../../utils/quoteGrouping';
 import { formatServiceHeadingDisplay } from '../../utils/serviceHeading';
@@ -721,8 +722,7 @@ const ExecutiveSummaryTablePage: React.FC<{
     </>
   );
 
-  const renderRow = (row: ExecutiveSummaryRow, idx: number) => {
-    const isAlt = idx % 2 === 1;
+  const packageMetrics = (row: ExecutiveSummaryRow) => {
     const qtyUnit = row.quantityUnit
       ? `(${String(row.quantityUnit).replace(/^per\s+/i, '')})`
       : null;
@@ -742,12 +742,13 @@ const ExecutiveSummaryTablePage: React.FC<{
       row.oneTimeCharge > 0 && row.quantityUnit
         ? `(per\u00A0${String(row.quantityUnit).replace(/^per\s+/i, '')})`
         : null;
+    return { qtyUnit, durUnit, rateUnit, oneTimeUnit };
+  };
 
+  const renderPackageCells = (row: ExecutiveSummaryRow) => {
+    const { qtyUnit, durUnit, rateUnit, oneTimeUnit } = packageMetrics(row);
     return (
-      <View key={row.id} style={isAlt ? [s.tbodyRow, s.tbodyRowAlt] : s.tbodyRow} wrap={false}>
-        <View style={[s.tbodyCell, s.colServiceId, s.serviceIdCell]}>
-          <ServiceIdText id={row.serviceId} />
-        </View>
+      <>
         <View style={[s.tbodyCell, s.colQty, s.cellStackCenter]}>
           <Text style={s.cellValueCenter} hyphenationCallback={noHyphen}>{row.quantity}</Text>
           {qtyUnit && (
@@ -792,6 +793,49 @@ const ExecutiveSummaryTablePage: React.FC<{
         {hasRemark && (
           <Text style={[s.tbodyCell, { width: 40 }]} hyphenationCallback={noHyphen}>{row.remark || ''}</Text>
         )}
+      </>
+    );
+  };
+
+  const renderRow = (row: ExecutiveSummaryRow, idx: number) => {
+    const packages = row.pdfPackageRows?.length ? row.pdfPackageRows : null;
+
+    // Multi qty-slab: one SERVICE cell spanning package rows (no mid horizontal line)
+    if (packages && packages.length > 1) {
+      return (
+        <View key={row.id} style={s.tbodyServiceGroup} wrap={false}>
+          <View style={s.tbodyServiceSpanCell}>
+            <ServiceIdText id={row.serviceId} />
+          </View>
+          <View style={s.tbodyPackageCol}>
+            {packages.map((pkg, pkgIdx) => {
+              const isAlt = (idx + pkgIdx) % 2 === 1;
+              const isLast = pkgIdx === packages.length - 1;
+              return (
+                <View
+                  key={pkg.id}
+                  style={[
+                    s.tbodyPackageInnerRow,
+                    ...(isLast ? [s.tbodyPackageInnerRowLast] : []),
+                    ...(isAlt ? [s.tbodyRowAlt] : []),
+                  ]}
+                >
+                  {renderPackageCells(pkg)}
+                </View>
+              );
+            })}
+          </View>
+        </View>
+      );
+    }
+
+    const isAlt = idx % 2 === 1;
+    return (
+      <View key={row.id} style={isAlt ? [s.tbodyRow, s.tbodyRowAlt] : s.tbodyRow} wrap={false}>
+        <View style={[s.tbodyCell, s.colServiceId, s.serviceIdCell]}>
+          <ServiceIdText id={row.serviceId} />
+        </View>
+        {renderPackageCells(row)}
       </View>
     );
   };
@@ -1522,7 +1566,11 @@ const CorporateMinimalPDF: React.FC<CorporateMinimalPDFProps> = ({ data, pdfData
   /** Theatre slab: rate card only — skip Executive Summary / Pricing Breakdown. */
   const isTheatreSlabQuote = !!(quote.theatreRateCards && quote.theatreRateCards.length > 0);
 
-  const isMultiService = quote.items.length > 0 && isMultiServiceQuote(quote.items);
+  const executiveRowCount =
+    quote.items.length > 0 ? buildExecutiveSummaryRows(quote.items).length : 0;
+  const isMultiService =
+    quote.items.length > 0
+    && (isMultiServiceQuote(quote.items) || executiveRowCount > 1);
   const serviceGroups = isMultiService ? groupItemsByServiceType(quote.items) : [];
   const mergedTermsList = filterGSTDisplayTerms(
     resolveMergedDisplayTermEntries(quote.termsAndConditions, quote.items, DEFAULT_GENERAL_TERMS),
@@ -1611,16 +1659,33 @@ const CorporateMinimalPDF: React.FC<CorporateMinimalPDFProps> = ({ data, pdfData
 
           {/* Service name + Pricing Breakdown (no orphan heading) — not for theatre slabs */}
           {!isTheatreSlabQuote ? (
-          <PricingBreakdownTable
-            items={quote.items}
-            gstPercentage={quote.gstPercentage}
-            heading={
-              <View style={{ width: '100%' }}>
-                <Text style={s.sectionHeading}>{serviceType}</Text>
-                <SubHeading>1. Pricing Breakdown</SubHeading>
-              </View>
-            }
-          />
+            (() => {
+              const packages = splitItemsByQtySlabPackage(quote.items);
+              if (!packages.length) return null;
+              return (
+                <>
+                  {packages.map((pkgItems, pkgIdx) => (
+                    <PricingBreakdownTable
+                      key={`pkg-${pkgIdx}`}
+                      items={pkgItems}
+                      gstPercentage={quote.gstPercentage}
+                      heading={
+                        <View style={{ width: '100%' }}>
+                          {pkgIdx === 0 ? (
+                            <Text style={s.sectionHeading}>{serviceType}</Text>
+                          ) : null}
+                          <SubHeading>
+                            {packages.length > 1
+                              ? `${pkgIdx + 1}. Pricing Breakdown`
+                              : '1. Pricing Breakdown'}
+                          </SubHeading>
+                        </View>
+                      }
+                    />
+                  ))}
+                </>
+              );
+            })()
           ) : null}
 
           {/* Theatre: refs + review only (no spec). Other media: refs + spec. */}
@@ -1721,20 +1786,32 @@ const CorporateMinimalPDF: React.FC<CorporateMinimalPDFProps> = ({ data, pdfData
           const groupRemark = collectServiceRemarks(group.items);
 
           let sectionNum = 1;
+          const packages = splitItemsByQtySlabPackage(group.items);
 
           return (
             <View key={idx} style={{ width: '100%' }} wrap={true}>
               {!isTheatreSlabQuote ? (
-              <PricingBreakdownTable
-                items={group.items}
-                gstPercentage={quote.gstPercentage}
-                heading={
-                  <View style={{ width: '100%' }}>
-                    <Text style={s.sectionHeadingGroup}>{heading}</Text>
-                    <SubHeading>{sectionNum++}. Pricing Breakdown</SubHeading>
-                  </View>
-                }
-              />
+                packages.length ? (
+                  <>
+                    {packages.map((pkgItems, pkgIdx) => (
+                      <PricingBreakdownTable
+                        key={`pkg-${pkgIdx}`}
+                        items={pkgItems}
+                        gstPercentage={quote.gstPercentage}
+                        heading={
+                          <View style={{ width: '100%' }}>
+                            {pkgIdx === 0 ? (
+                              <Text style={s.sectionHeadingGroup}>{heading}</Text>
+                            ) : null}
+                            <SubHeading>
+                              {sectionNum++}. Pricing Breakdown
+                            </SubHeading>
+                          </View>
+                        }
+                      />
+                    ))}
+                  </>
+                ) : null
               ) : null}
 
               {(spd || groupRemark) && (

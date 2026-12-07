@@ -1051,6 +1051,55 @@ results.push(runCase(
 ));
 
 results.push(runCase(
+  'TEST 27b — Bus Semi + city must not re-ask Design/Display as location',
+  (check) => {
+    const cold = text('bus semi');
+    // Walk chip path: type/product → city → must quote (no fake location chips)
+    let r = cold;
+    if (r.step === 'pick_type' || r.step === 'related_services') {
+      const branding = (r.options || []).find((o) =>
+        /bus\s*semi/i.test(o.label || '')
+        && !/design\s*only/i.test(o.label || '')
+        && !/display\s*only/i.test(o.label || ''),
+      ) || (r.options || [])[0];
+      if (branding) {
+        r = continueProgressiveAction(branding.id, r.session, DB);
+      }
+    }
+    if (r.step === 'pick_city') {
+      const chennai = (r.options || []).find((o) => same(o.city || o.label, F.chennai));
+      if (chennai) {
+        r = continueProgressiveAction(chennai.id, r.session, DB, [chennai.id]);
+      }
+    }
+    check(
+      r.step === 'quote_ready'
+      || r.step === 'min_qty_confirm'
+      || !!(r.quoteRows && r.quoteRows.length)
+      || r.step === 'pick_direction'
+      || r.step === 'pick_area',
+      `after city: expect quote or real site/area; step=${r.step} text=${r.botText}`,
+    );
+    const labels = optionLabels(r);
+    const fakeLocationProducts = labels.filter((l) =>
+      /design\s*only|display\s*only/i.test(l)
+      || (/bus\s*semi\s*branding/i.test(l) && r.step === 'pick_direction'),
+    );
+    check(
+      fakeLocationProducts.length === 0
+      || (r.step !== 'pick_direction' && r.step !== 'related_services'),
+      `must not show Design/Display as location; step=${r.step} opts=${labels.join('|')}`,
+    );
+    check(
+      !/sites available in/i.test(r.botText || '')
+      || r.step === 'pick_direction'
+      || r.step === 'pick_area',
+      `location copy only with real site ask; text=${r.botText}`,
+    );
+  },
+));
+
+results.push(runCase(
   'TEST 28 — Quote request matches Navallur direction inside OMR',
   (check) => {
     const prior = sessionHoardingAt(F.omr, null);

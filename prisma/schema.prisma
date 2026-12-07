@@ -289,6 +289,26 @@ model quotedownload {
   createdAt   DateTime
 }
 
+/// Quote history — JSON data only (no PDF). Soft-delete via deleted_at.
+model quote_history {
+  id             String    @id @db.Char(36)
+  user_id        String    @db.VarChar(64)
+  quote_number   String    @db.VarChar(64)
+  client_name    String?   @db.VarChar(255)
+  client_company String?   @db.VarChar(255)
+  subtotal       Decimal   @db.Decimal(14, 2)
+  gst_amount     Decimal   @db.Decimal(14, 2)
+  total          Decimal   @db.Decimal(14, 2)
+  quote_data     Json
+  created_at     DateTime
+  updated_at     DateTime
+  deleted_at     DateTime?
+
+  @@index([user_id, created_at], map: "idx_quote_history_user_created")
+  @@index([user_id, deleted_at], map: "idx_quote_history_user_deleted")
+  @@index([quote_number], map: "idx_quote_history_quote_number")
+}
+
 model role {
   id          String   @id
   name        String   @db.LongText

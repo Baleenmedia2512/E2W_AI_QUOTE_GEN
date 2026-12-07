@@ -67,6 +67,11 @@ import {
   isSlabPricingService,
   listRateSlabs,
 } from './slabPricingUtils';
+import {
+  formatQtySlabChipLabel,
+  hasMultipleQtySlabs,
+  listQtySlabs,
+} from './qtySlabPricing';
 import type { DbService } from './serviceResolver';
 import { formatServiceDisplayName } from './serviceResolver';
 import { getServiceScopedUserMessage, parseDurationFromUserText, toCampaignDays, isOneTimeLineDescription } from './durationUtils';
@@ -6081,6 +6086,70 @@ function workQueueMustContinue(session: ProgressiveSession): boolean {
   return false;
 }
 
+/**
+ * Pool has no real site directions — finalize preferred row(s).
+ * Never invent "Which location?" chips from product / medium labels
+ * (Bus Semi Branding vs Design Only / Display Only after city lock).
+ */
+function finalizeNoRealSiteDirections(
+  finalPool: DbService[],
+  sess: ProgressiveSession,
+  services: DbService[],
+): ProgressiveTurnResult {
+  let collapse = finalPool.filter(hasQuotablePricing);
+  if (!collapse.length) collapse = [...finalPool];
+
+  // Exact catalog medium locked → drop sibling products (Design Only / Display Only)
+  if (sess.medium && isExactCatalogMedium(sess.medium, services)) {
+    const exact = filterByExactMedium(collapse, sess.medium);
+    if (exact.length) collapse = exact;
+  }
+
+  if (sess.typesResolved) {
+    const byType = new Map<string, DbService>();
+    for (const s of collapse) {
+      const t = canonicalizeServiceName(getMediumTypeFromDb(s) || '_none');
+      const prev = byType.get(t);
+      if (!prev) {
+        byType.set(t, s);
+        continue;
+      }
+      const preferred = pickPreferredDbService([prev, s]);
+      if (preferred) byType.set(t, preferred);
+    }
+    if (byType.size >= 1) {
+      return finalizeSelection([...byType.values()], {
+        ...sess,
+        candidateServiceIds: collapse.map((s) => s.service_id),
+      }, services);
+    }
+  }
+
+  // Multiple distinct mediums without an exact medium lock → product ask (never "location").
+  const products = uniqueProductOptions(collapse);
+  if (
+    products.length > 1
+    && !(sess.medium && isExactCatalogMedium(sess.medium, services))
+  ) {
+    return {
+      step: 'related_services',
+      botText: copyAskType(sess.browseToken || sess.medium || 'service', sess),
+      options: products,
+      allowMulti: true,
+      session: {
+        ...sess,
+        candidateServiceIds: collapse.map((s) => s.service_id),
+      },
+    };
+  }
+
+  const preferred = pickPreferredDbService(collapse) || collapse[0];
+  return finalizeSelection(preferred ? [preferred] : [], {
+    ...sess,
+    candidateServiceIds: collapse.map((s) => s.service_id),
+  }, services);
+}
+
 function buildDirectionPicker(
   hits: DbService[],
   session: ProgressiveSession,
@@ -7318,34 +7387,23 @@ export function advanceFunnel(
       }, services);
     }
 
-    // Multiple DB rows can represent one logical product across vendors,
-    // pricing records, or optional row qualifiers. With no real direction
-    // values, do not expose those rows as a fake site/product picker —
-    // and never finalize every vendor duplicate into the quote.
-    // Multi-type Confirm (Elevated+Underground / Frontlit+Nonlit) must keep
-    // one preferred row PER medium_type before any single-vendor collapse.
-    const logicalProducts = uniqueProductOptions(finalPool);
-    if (allowAutoFinalize && dirKeys.length === 0 && logicalProducts.length === 1) {
-      if (sess.typesResolved) {
-        const byType = new Map<string, DbService[]>();
-        for (const s of finalPool) {
-          const t = canonicalizeServiceName(getMediumTypeFromDb(s) || '_none');
-          const list = byType.get(t);
-          if (list) list.push(s);
-          else byType.set(t, [s]);
-        }
-        if (byType.size > 1) {
-          const reps = [...byType.values()]
-            .map((rows) => pickPreferredDbService(rows) || rows[0])
-            .filter((s): s is DbService => !!s);
-          return finalizeSelection(reps, {
+    // No real site directions — never invent location chips from product names
+    // (e.g. Bus Semi Branding / Design Only / Display Only after Chennai lock).
+    if (dirKeys.length === 0 && withDir.length === 0) {
+      if (finalPool.length === 1) {
+        const one = finalPool[0]!;
+        // Same-service echo: confirm only when there is a real site/direction to pick.
+        if (!allowAutoFinalize && getDirectionLabel(one) && hasRealSiteDirection(one)) {
+          return buildDirectionPicker([one], {
             ...sess,
-            candidateServiceIds: finalPool.map((s) => s.service_id),
-          }, services);
+            directionHint: undefined,
+            needsContinueConfirm: false,
+            candidateServiceIds: [one.service_id],
+          }, where);
         }
+        return finalizeSelection(finalPool, sess, services);
       }
-      const preferred = pickPreferredDbService(finalPool) || finalPool[0];
-      return finalizeSelection(preferred ? [preferred] : [], sess, services);
+      return finalizeNoRealSiteDirections(finalPool, sess, services);
     }
 
     if (finalPool.length === 1) {
@@ -7376,34 +7434,8 @@ export function advanceFunnel(
             candidateServiceIds: finalPool.map((s) => s.service_id),
           }, where);
         }
-        // No direction labels left — if pool already collapsed, quote (do not invent
-        // a medium-name "location" chip).
-        if (finalPool.length <= 1) {
-          return finalizeSelection(finalPool, sess, services);
-        }
-        const mediumName = titleCase(sess.medium || sess.browseToken || 'service');
-        return {
-          step: 'pick_direction',
-          botText:
-            reply
-            || compactFunnelReply(
-              `Continuing ${mediumName}${where ? ` in ${where}` : ''}.`,
-              'Which location do you need?',
-            ),
-          options: finalPool.filter(hasQuotablePricing).slice(0, 24).map((s) => ({
-            id: `svc:${s.service_id}`,
-            label: getDirectionLabel(s) || formatServiceDisplayName(s) || getMediumKey(s) || s.service_id,
-            serviceId: s.service_id,
-            medium: getMediumKey(s) || undefined,
-          })),
-          allowMulti: true,
-          session: {
-            ...sess,
-            directionHint: undefined,
-            candidateServiceIds: finalPool.map((s) => s.service_id),
-            needsContinueConfirm: false,
-          },
-        };
+        // No real sites left — quote (do not invent medium-name location chips).
+        return finalizeNoRealSiteDirections(finalPool, sess, services);
       }
       const byType = new Map<string, DbService>();
       for (const s of finalPool) {
@@ -7425,30 +7457,17 @@ export function advanceFunnel(
       }
     }
 
-    const products = logicalProducts;
-    if (products.length > 1) {
-      return {
-        step: 'related_services',
-        botText: reply || copyAskDirection(where || '', titleCase(sess.medium || 'service'), sess),
-        options: products,
-        allowMulti: true,
-        session: {
-          ...sess,
-          candidateServiceIds: finalPool.map((s) => s.service_id),
-        },
-      };
+    // Still have site/package rows but products also diverge — prefer site picker
+    // when any real direction exists; otherwise finalize (never product-as-location).
+    if (withDir.length >= 1 || packageRows.length >= 1) {
+      return buildDirectionPicker(pickerPool.length ? pickerPool : finalPool, {
+        ...sess,
+        needsContinueConfirm: false,
+        candidateServiceIds: finalPool.map((s) => s.service_id),
+      }, where);
     }
 
-    return {
-      step: 'related_services',
-      botText: reply || copyAskDirection(where || '', titleCase(sess.medium || 'service'), sess),
-      options: uniqueServiceOptions(finalPool),
-      allowMulti: true,
-      session: {
-        ...sess,
-        candidateServiceIds: finalPool.map((s) => s.service_id),
-      },
-    };
+    return finalizeNoRealSiteDirections(finalPool, sess, services);
   }
 
   return {
@@ -10395,7 +10414,7 @@ export function resolveMinQtyEdits(
   };
 }
 
-/** Attach selected / single auto slab keys; qty=1 for package billing. */
+/** Attach selected / single auto slab keys; qty=1 for theatre package billing. */
 function attachSlabKeysToRows(
   rows: ConfirmationRow[],
   services: DbService[],
@@ -10404,18 +10423,34 @@ function attachSlabKeysToRows(
   return rows.map((row) => {
     if (!row.serviceId) return row;
     const svc = services.find((s) => s.service_id === row.serviceId);
-    if (!svc || !isSlabPricingService(svc)) return row;
+    if (!svc) return row;
+
     const fromRow = row.slabKeys?.filter(Boolean);
     const fromSession = session.slabKeysByServiceId?.[row.serviceId];
-    const slabs = listRateSlabs(svc);
     let keys = fromRow?.length
       ? fromRow
       : fromSession?.length
         ? fromSession
         : undefined;
-    if (!keys?.length && slabs.length === 1) keys = [slabs[0].key];
+
+    if (isSlabPricingService(svc)) {
+      const slabs = listRateSlabs(svc);
+      if (!keys?.length && slabs.length === 1) keys = [slabs[0].key];
+      if (!keys?.length) return row;
+      return { ...row, qty: 1, slabKeys: keys.map((k) => k.toLowerCase()) };
+    }
+
+    // RMS qty_slabs (Bus Semi etc.) — auto only when exactly one package
+    const qtySlabs = listQtySlabs((svc.metadata || {}) as Record<string, unknown>);
+    if (!qtySlabs.length) return row;
+    if (!keys?.length && qtySlabs.length === 1) keys = [qtySlabs[0].key];
     if (!keys?.length) return row;
-    return { ...row, qty: 1, slabKeys: keys.map((k) => k.toLowerCase()) };
+    const allowed = new Set(qtySlabs.map((s) => s.key));
+    const clean = keys
+      .map((k) => k.trim().toLowerCase())
+      .filter((k) => allowed.has(k));
+    if (!clean.length) return row;
+    return { ...row, slabKeys: clean };
   });
 }
 
@@ -10495,6 +10530,56 @@ function mergeRowsWithSlabPicks(
     return true;
   });
   return [...ordered, ...extras.filter((e) => !ordered.some((o) => o.serviceId === e.serviceId))];
+}
+
+function buildQtySlabAskResult(
+  rows: ConfirmationRow[],
+  services: DbService[],
+  session: ProgressiveSession,
+  collectedServiceIds: string[],
+): ProgressiveTurnResult | null {
+  const attached = attachSlabKeysToRows(rows, services, session);
+  const needing: Array<{ svc: DbService; row: ConfirmationRow }> = [];
+  for (const row of attached) {
+    if (!row.serviceId || row.slabKeys?.length) continue;
+    const svc = services.find((s) => s.service_id === row.serviceId);
+    if (!svc || isSlabPricingService(svc)) continue;
+    if (!hasMultipleQtySlabs((svc.metadata || {}) as Record<string, unknown>)) continue;
+    needing.push({ svc, row });
+  }
+  if (!needing.length) return null;
+
+  // Ask one service at a time (same as type/city funnel)
+  const { svc } = needing[0];
+  const options: ProgressiveOption[] = listQtySlabs(
+    (svc.metadata || {}) as Record<string, unknown>,
+  ).map((slab) => ({
+    id: `slab:${svc.service_id}|${slab.key}`,
+    label: formatQtySlabChipLabel(slab.key, slab.slab),
+    serviceId: svc.service_id,
+  }));
+  if (options.length < 2) return null;
+
+  const name =
+    (svc.service_name || '').split('·')[0].trim()
+    || friendlyServiceLabel(svc);
+
+  return {
+    step: 'pick_slab',
+    botText: compactFunnelReply(
+      `Rate packages available for ${name}.`,
+      'Which package(s) do you need?',
+    ),
+    options,
+    allowMulti: true,
+    session: {
+      ...session,
+      pendingRows: attached,
+      collectedRows: attached,
+      collectedServiceIds,
+      candidateServiceIds: needing.map((n) => n.svc.service_id),
+    },
+  };
 }
 
 function buildSlabAskResult(
@@ -10587,8 +10672,10 @@ function finalizeQuoteReady(
 ): ProgressiveTurnResult {
   let finalRows = rows;
   if (services?.length) {
-    const ask = buildSlabAskResult(rows, services, session, collectedServiceIds);
-    if (ask) return ask;
+    const askTheatre = buildSlabAskResult(rows, services, session, collectedServiceIds);
+    if (askTheatre) return askTheatre;
+    const askQty = buildQtySlabAskResult(rows, services, session, collectedServiceIds);
+    if (askQty) return askQty;
     finalRows = attachSlabKeysToRows(rows, services, session);
   }
   const raw = {
@@ -11010,12 +11097,10 @@ function continueProgressiveActionInner(
       }
     }
     if (!Object.values(keysByService).some((ks) => ks.length > 0)) {
-      const reask = buildSlabAskResult(
-        session.pendingRows || session.collectedRows || [],
-        services,
-        session,
-        session.collectedServiceIds || [],
-      );
+      const pending = session.pendingRows || session.collectedRows || [];
+      const reask =
+        buildSlabAskResult(pending, services, session, session.collectedServiceIds || [])
+        || buildQtySlabAskResult(pending, services, session, session.collectedServiceIds || []);
       if (reask) {
         return {
           ...reask,
@@ -11026,6 +11111,32 @@ function continueProgressiveActionInner(
         };
       }
     }
+    // Also apply shared / per-service picks onto qty_slabs catalog rows
+    if (globalKeys.length) {
+      const targetIds = new Set<string>([
+        ...(session.candidateServiceIds || []),
+        ...(session.pendingRows || [])
+          .map((r) => r.serviceId)
+          .filter((id): id is string => !!id),
+        ...(session.collectedRows || [])
+          .map((r) => r.serviceId)
+          .filter((id): id is string => !!id),
+      ]);
+      for (const serviceId of targetIds) {
+        const svc = services.find((s) => s.service_id === serviceId);
+        if (!svc || isSlabPricingService(svc)) continue;
+        const available = new Set(
+          listQtySlabs((svc.metadata || {}) as Record<string, unknown>).map((s) => s.key),
+        );
+        const apply = globalKeys.filter((k) => available.has(k));
+        if (!apply.length) continue;
+        const list = keysByService[serviceId] || [];
+        for (const k of apply) {
+          if (!list.includes(k)) list.push(k);
+        }
+        keysByService[serviceId] = list;
+      }
+    }
     const nextSession: ProgressiveSession = {
       ...session,
       slabKeysByServiceId: keysByService,
@@ -11033,22 +11144,26 @@ function continueProgressiveActionInner(
     const baseRows = session.pendingRows?.length
       ? session.pendingRows
       : (session.collectedRows || []);
-    const rows = mergeRowsWithSlabPicks(baseRows, keysByService, services, nextSession);
-    const ask = buildSlabAskResult(
-      rows,
-      services,
-      nextSession,
+    // Attach keys onto pending rows (theatre merge + qty_slabs attach)
+    const withKeys = baseRows.map((row) => {
+      if (!row.serviceId) return row;
+      const picked = keysByService[row.serviceId];
+      if (!picked?.length) return row;
+      const svc = services.find((s) => s.service_id === row.serviceId);
+      if (svc && isSlabPricingService(svc)) {
+        return { ...row, qty: 1, slabKeys: [...picked] };
+      }
+      return { ...row, slabKeys: [...picked] };
+    });
+    const rows = mergeRowsWithSlabPicks(withKeys, keysByService, services, nextSession);
+    const collectedIds =
       session.collectedServiceIds
-        || rows.map((r) => r.serviceId).filter((id): id is string => !!id),
-    );
-    if (ask) return ask;
-    return finalizeQuoteReady(
-      rows,
-      nextSession,
-      services,
-      session.collectedServiceIds
-        || rows.map((r) => r.serviceId).filter((id): id is string => !!id),
-    );
+      || rows.map((r) => r.serviceId).filter((id): id is string => !!id);
+    const askTheatre = buildSlabAskResult(rows, services, nextSession, collectedIds);
+    if (askTheatre) return askTheatre;
+    const askQty = buildQtySlabAskResult(rows, services, nextSession, collectedIds);
+    if (askQty) return askQty;
+    return finalizeQuoteReady(rows, nextSession, services, collectedIds);
   }
 
   if (actionId === 'quit_min' || actionId === 'no_min' || actionId === 'quit_flow') {
@@ -12067,6 +12182,14 @@ function continueProgressiveActionInner(
         session,
         city || session.area || '',
       );
+    }
+    // City locked + no real sites → quote preferred (never re-ask Design/Display as "related")
+    if (city || (session.medium && isExactCatalogMedium(session.medium, services))) {
+      return finalizeNoRealSiteDirections(use, {
+        ...session,
+        medium: session.medium || getMediumKey(use[0]),
+        candidateServiceIds: use.map((s) => s.service_id),
+      }, services);
     }
     if (use.length > 1) {
       return {

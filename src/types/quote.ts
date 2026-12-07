@@ -40,6 +40,11 @@ export interface QuoteItem {
   termsAndConditions?: string;
   /** Links to proposal_chunks.service_id for direct image lookup in preview */
   serviceId?: string;
+  /**
+   * Selected RMS qty_slabs key (slab_1 / slab_2) for Bus Semi etc.
+   * Same serviceId + different qtySlabKey → separate executive rows / breakdown tables.
+   */
+  qtySlabKey?: string;
   /** Canonical service name from proposal_chunks */
   serviceName?: string;
   /** Campaign city (e.g. Chennai) — used for multi-location PDF sections */

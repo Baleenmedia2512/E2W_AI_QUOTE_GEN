@@ -1,6 +1,6 @@
 import React from 'react';
 import { Box, HStack, VStack, Text, Icon } from '@chakra-ui/react';
-import { FiHome, FiEye } from 'react-icons/fi';
+import { FiHome, FiEye, FiClock } from 'react-icons/fi';
 import { useHistory, useLocation } from 'react-router-dom';
 import './BottomNav.css';
 
@@ -13,6 +13,7 @@ interface NavItem {
 /** Docs (/documents) removed from tab bar — page/route kept unused. */
 const navItems: NavItem[] = [
   { path: '/', icon: FiHome, label: 'Chat' },
+  { path: '/history', icon: FiClock, label: 'History' },
   { path: '/preview', icon: FiEye, label: 'Preview' },
 ];
 

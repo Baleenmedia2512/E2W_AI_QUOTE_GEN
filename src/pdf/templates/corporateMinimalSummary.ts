@@ -305,21 +305,37 @@ export function measureCorporateMinimalChrome(args: {
   };
 }
 
-/** Measure once per row id — O(n), no repeated work across pack passes. */
+/** Measure once per row id — O(n), no repeated work across pack passes.
+ * Qty-slab packages that share SERVICE & LOCATION pack as one atomic unit
+ * so PDF can render a single service cell (no mid-line) like the HTML UI.
+ */
 export function measureExecutiveSummaryRows(
   rows: ExecutiveSummaryRow[],
 ): MeasuredUnit<ExecutiveSummaryRow>[] {
   const hasRemark = rows.some((r) => Boolean(r.remark));
   const cache = new Map<string, number>();
-
-  return rows.map((row) => {
+  const measureOne = (row: ExecutiveSummaryRow): number => {
     let height = cache.get(row.id);
     if (height == null) {
       height = measureExecutiveSummaryRowHeight(row, hasRemark);
       cache.set(row.id, height);
     }
-    return { id: row.id, height, data: row };
-  });
+    return height;
+  };
+
+  const out: MeasuredUnit<ExecutiveSummaryRow>[] = [];
+  for (let i = 0; i < rows.length; ) {
+    const span = Math.max(1, rows[i].serviceRowSpan ?? 1);
+    const group = rows.slice(i, i + span);
+    const height = group.reduce((sum, r) => sum + measureOne(r), 0);
+    const leader: ExecutiveSummaryRow =
+      group.length > 1
+        ? { ...group[0], pdfPackageRows: group, serviceRowSpan: group.length }
+        : group[0];
+    out.push({ id: leader.id, height, data: leader });
+    i += span;
+  }
+  return out;
 }
 
 export interface CorporateMinimalSummaryPagesResult {

@@ -8,6 +8,12 @@ import {
 } from './serviceResolver';
 import type { Quote } from '../types/quote';
 import type { ReviewDraft, ReviewDraftItem, ReviewDraftSource } from '../types/review';
+import {
+  formatSlabChipLabel,
+  isSlabPricingService,
+  listRateSlabs,
+} from './slabPricingUtils';
+import { listQtySlabs } from './qtySlabPricing';
 
 function newId(): string {
   return `rev-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -293,6 +299,34 @@ export function sortServicesByTypedQuery(
     .map((s) => s.opt);
 }
 
+/** Rate packages for Review (Theatre slabs or RMS qty_slabs). Empty when none / single auto. */
+export function listReviewRatePackages(
+  services: DbService[],
+  serviceId?: string,
+): Array<{ key: string; label: string }> {
+  if (!serviceId) return [];
+  const svc = services.find((s) => s.service_id === serviceId);
+  if (!svc) return [];
+  if (isSlabPricingService(svc)) {
+    return listRateSlabs(svc).map((slab) => ({
+      key: slab.key,
+      label: formatSlabChipLabel(slab),
+    }));
+  }
+  return listQtySlabs((svc.metadata || {}) as Record<string, unknown>).map((slab) => ({
+    key: slab.key,
+    label: slab.label,
+  }));
+}
+
+/** True when Review must ask the user to pick packages (2+ options). */
+export function reviewRequiresRatePackage(
+  services: DbService[],
+  serviceId?: string,
+): boolean {
+  return listReviewRatePackages(services, serviceId).length >= 2;
+}
+
 /** Distinct city/place labels available for a service (optionally scoped by serviceId). */
 export function citiesForService(
   services: DbService[],
@@ -367,13 +401,23 @@ export function enrichReviewItemFromCatalog(
   };
 }
 
-export function validateReviewDraft(items: ReviewDraftItem[]): string | null {
+export function validateReviewDraft(
+  items: ReviewDraftItem[],
+  services: DbService[] = [],
+): string | null {
   if (!items.length) return 'Add at least one service.';
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     const n = i + 1;
     if (!item.service.trim()) return `Service ${n}: enter a service name.`;
     if (!item.cities.length) return `Service ${n}: select at least one city.`;
+    if (
+      services.length
+      && reviewRequiresRatePackage(services, item.serviceId)
+      && !(item.slabKeys && item.slabKeys.length > 0)
+    ) {
+      return `Service ${n}: select at least one rate package.`;
+    }
     if (!item.quantity || item.quantity < 1) return `Service ${n}: quantity must be at least 1.`;
     if (item.minimumQuantity && item.quantity < item.minimumQuantity) {
       return `Service ${n}: quantity must be at least ${item.minimumQuantity}.`;

@@ -6,6 +6,8 @@ export interface VendorPricingBlock {
   printing_and_mounting_price?: number | string;
   printing_price?: number | string;
   mounting_price?: number | string;
+  /** Design / artwork selling price — own quote line when set. */
+  design_price?: number | string;
   official_and_incidental_price?: number | string;
   rto_price?: number | string;
   freight_price?: number | string;
@@ -97,11 +99,20 @@ export interface VendorRateRow {
   printing_cost?: number | string;
   mounting_cost?: number | string;
   printing_and_mounting_cost?: number | string;
+  /** Vendor design cost (margin floor for Design Price line). */
+  design_cost?: number | string;
   display_unit_price_per_day?: number | string;
   /** GST % on vendor cost (from vendor_rate_chunks.metadata.gst_percent). */
   gst_percent?: number | string;
   /** Theatre multi-rate packages (slab_1 …). */
   slabs?: Record<string, unknown>;
+  /**
+   * RMS qty packages (Bus Semi etc.) — raw slab_1 / slab_2 objects.
+   * Kept for multi-package chip ask; flattened slab_1 rates also live in pricing.
+   */
+  qty_slabs?: Record<string, unknown>;
+  /** When false, ignore qty_slabs and use top-level pricing only. */
+  qty_slabs_enabled?: boolean;
   pricing_mode?: string;
   margin_percent?: number | string;
 }

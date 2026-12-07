@@ -26,6 +26,7 @@ import { EMPTY_CLIENT } from '../components/ClientInfoForm/ClientEditDrawer';
 import { ClientInfo } from '../types/client';
 import { savePreparedForLead } from '../services/leadService';
 import { recordQuoteDownload } from '../services/quoteDownloadService';
+import { saveQuoteHistory } from '../services/quoteHistoryService';
 import { AppBootLoader } from '../components/AppBootLoader';
 import './QuotePreviewPage.css';
 
@@ -720,7 +721,7 @@ export const QuotePreviewPage: React.FC = () => {
         throw new Error('Could not generate PDF. Please try again.');
       }
 
-      // Persist Lead + QuoteDownload with the issued number (never blocks PDF success).
+      // Persist Lead + QuoteDownload + quote history (never blocks PDF success).
       void (async () => {
         try {
           const lead = await savePreparedForLead({
@@ -729,13 +730,21 @@ export const QuotePreviewPage: React.FC = () => {
             email: effectiveClient.email,
           });
           const qn = (liveQuote.quoteNumber || issuedNumber || '').trim();
-          if (!lead?.id || !qn) return;
-          await recordQuoteDownload({
-            leadId: lead.id,
-            quoteNumber: qn,
-          });
+          if (lead?.id && qn) {
+            await recordQuoteDownload({
+              leadId: lead.id,
+              quoteNumber: qn,
+            });
+          }
+          if (qn) {
+            await saveQuoteHistory({
+              quoteNumber: qn,
+              quote: liveQuote,
+              client: effectiveClient,
+            });
+          }
         } catch (err) {
-          console.error('❌ QuoteDownload link failed (PDF still OK):', err);
+          console.error('❌ QuoteDownload / history save failed (PDF still OK):', err);
         }
       })();
 

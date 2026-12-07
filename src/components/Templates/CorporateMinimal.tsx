@@ -4,7 +4,7 @@ import { useAppStore } from '../../store';
 import { TemplateProps } from '../../types';
 import { QuoteItem } from '../../types/quote';
 import { ReferenceImages } from './ReferenceImages';
-import { isMultiServiceQuote, groupItemsByServiceType, DEFAULT_GENERAL_TERMS, getServiceGroupHeading, extractServiceType, buildExecutiveSummaryRows, buildPricingBreakdownLines, ExecutiveSummaryRow, PricingBreakdownLine } from '../../utils/quoteGrouping';
+import { isMultiServiceQuote, groupItemsByServiceType, DEFAULT_GENERAL_TERMS, getServiceGroupHeading, extractServiceType, buildExecutiveSummaryRows, buildPricingBreakdownLines, splitItemsByQtySlabPackage, ExecutiveSummaryRow, PricingBreakdownLine } from '../../utils/quoteGrouping';
 import { TheatreRateCard } from './TheatreRateCard';
 import { formatServiceHeadingDisplay } from '../../utils/serviceHeading';
 import { resolveMergedDisplayTermEntries, groupDisplayTermsBySection, type DisplayTerm } from '../../utils/termsMerge';
@@ -765,8 +765,12 @@ export const CorporateMinimal: React.FC<TemplateProps> = ({
     return parts.length > 1 ? parts : term;
   };
 
-  // Check if this is a multi-service quote
-  const isMultiService = quote.items.length > 0 && isMultiServiceQuote(quote.items);
+  // Multi-service OR multi qty-slab packages (same service, 2+ executive rows)
+  const executiveRowCount =
+    quote.items.length > 0 ? buildExecutiveSummaryRows(quote.items).length : 0;
+  const isMultiService =
+    quote.items.length > 0
+    && (isMultiServiceQuote(quote.items) || executiveRowCount > 1);
   const serviceGroups = isMultiService ? groupItemsByServiceType(quote.items) : [];
 
   const serviceGroupKey = (group: (typeof serviceGroups)[number]) => {
@@ -862,9 +866,11 @@ export const CorporateMinimal: React.FC<TemplateProps> = ({
             const jumpId = onNavigateToSection
               ? previewSectionIdForExecRow(row, items)
               : null;
+            const span = row.serviceRowSpan ?? 1;
             return (
             <tr key={row.id}>
-              <td className="item-service-id">
+              {span > 0 && (
+              <td className="item-service-id" rowSpan={span > 1 ? span : undefined}>
                 {jumpId ? (
                   <button
                     type="button"
@@ -877,6 +883,7 @@ export const CorporateMinimal: React.FC<TemplateProps> = ({
                   <div className="item-title">{row.serviceId}</div>
                 )}
               </td>
+              )}
               <td className="item-quantity">
                 <ExecNumberCell
                   value={row.quantity}
@@ -971,6 +978,39 @@ export const CorporateMinimal: React.FC<TemplateProps> = ({
         </tfoot>
       </table>
       </div>
+    );
+  };
+
+  /** One or more Pricing Breakdown tables (split when multiple qty packages). */
+  const renderPricingBreakdownTables = (items: typeof quote.items, startNum = 1) => {
+    const packages = splitItemsByQtySlabPackage(items);
+    if (!packages.length) return null;
+    return (
+      <>
+        {packages.map((pkgItems, idx) => (
+          <div key={`pkg-${idx}`} data-pdf-block="table" style={{ marginBottom: packages.length > 1 ? 16 : 0 }}>
+            {packages.length > 1 && (
+              <h3
+                className="smart-section-heading"
+                style={{
+                  fontSize: '15px',
+                  fontWeight: '700',
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.06em',
+                  color: '#1a1a2e',
+                  margin: idx === 0 ? '0 0 14px 0' : '24px 0 14px 0',
+                  paddingBottom: '8px',
+                  borderBottom: '2px solid #2980b9',
+                }}
+              >
+                <span className="smart-heading-bar" />
+                {startNum + idx}. Pricing Breakdown
+              </h3>
+            )}
+            {renderPricingBreakdownTable(pkgItems)}
+          </div>
+        ))}
+      </>
     );
   };
 
@@ -1208,14 +1248,14 @@ export const CorporateMinimal: React.FC<TemplateProps> = ({
                         || extractServiceType(quote.items[0]?.description || ''),
                     )}
                   </h3>
+                  {splitItemsByQtySlabPackage(quote.items).length <= 1 && (
                   <h3 className="smart-section-heading" style={{ fontSize: '15px', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.06em', color: '#1a1a2e', margin: '16px 0 14px 0', paddingBottom: '8px', borderBottom: '2px solid #2980b9' }}>
                     <span className="smart-heading-bar" />
                     1. Pricing Breakdown
                   </h3>
+                  )}
                 </div>
-                <div data-pdf-block="table">
-                  {renderPricingBreakdownTable(quote.items)}
-                </div>
+                {renderPricingBreakdownTables(quote.items)}
               </>
             )}
             {/* Theatre: refs + one review, no specification. Other media unchanged. */}
@@ -1351,14 +1391,14 @@ export const CorporateMinimal: React.FC<TemplateProps> = ({
                     <h3 style={{ marginBottom: '8px', fontSize: '18px', fontWeight: '700', color: '#750926', textAlign: 'center' }}>
                       {getServiceGroupHeading(group)}
                     </h3>
+                    {splitItemsByQtySlabPackage(group.items).length <= 1 && (
                     <h3 className="smart-section-heading" style={{ fontSize: '15px', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.06em', color: '#1a1a2e', margin: '24px 0 14px 0', paddingBottom: '8px', borderBottom: '2px solid #2980b9' }}>
                       <span className="smart-heading-bar" />
                       1. Pricing Breakdown
                     </h3>
+                    )}
                   </div>
-                  <div data-pdf-block="table">
-                    {renderPricingBreakdownTable(group.items)}
-                  </div>
+                  {renderPricingBreakdownTables(group.items)}
                 </div>
 
                 <ReferenceImages

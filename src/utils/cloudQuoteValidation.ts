@@ -1287,7 +1287,10 @@ export interface ConfirmationRow {
   serviceId?: string;
   /** Optional duration override selected by the minimum-duration warning. */
   durationDays?: number;
-  /** Selected rate-slab keys (slab_1 …) for multi_rate_slabs catalogs. */
+  /**
+   * Selected rate-slab keys (slab_1 …).
+   * Theatre: multi_rate_slabs packages. Bus/Auto qty_slabs: RMS qty packages.
+   */
   slabKeys?: string[];
 }
 

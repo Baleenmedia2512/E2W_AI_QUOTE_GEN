@@ -60,6 +60,19 @@ export interface ExecutiveSummaryRow {
   serviceId: string;
   /** Raw catalog service_id for vendor lookup / grouping */
   catalogServiceId?: string;
+  /** RMS qty package key when multi qty_slabs were selected. */
+  qtySlabKey?: string;
+  /**
+   * Rowspan for SERVICE & LOCATION (HTML). 0 = covered by a previous rowspan cell.
+   * Same catalog service + city with 2+ qty packages share one name cell.
+   */
+  serviceRowSpan?: number;
+  /**
+   * PDF pack/render only — leader row carries the full package group so
+   * SERVICE & LOCATION can span without a mid-cell horizontal rule (react-pdf
+   * has no HTML rowspan).
+   */
+  pdfPackageRows?: ExecutiveSummaryRow[];
   quantity: number;
   /** Independent quantity used by Printing/Fixing/Mounting. */
   oneTimeQuantity: number;
@@ -86,10 +99,20 @@ export interface ExecutiveSummaryRow {
 }
 
 function executiveSummaryGroupKey(item: QuoteItem): string {
+  const base = item.serviceId?.trim()
+    ? item.serviceId.trim().toLowerCase()
+    : getQuoteItemGroupKey(item);
+  const slab = item.qtySlabKey?.trim().toLowerCase();
+  return slab ? `${base}|${slab}` : base;
+}
+
+/** Group key for SERVICE & LOCATION rowspan (ignore qty slab package). */
+function executiveServiceLabelKey(item: QuoteItem): string {
+  const city = item.city?.trim().toLowerCase() || '';
   if (item.serviceId?.trim()) {
-    return item.serviceId.trim().toLowerCase();
+    return `${item.serviceId.trim().toLowerCase()}|${city}`;
   }
-  return getQuoteItemGroupKey(item);
+  return `${getQuoteItemGroupKey(item)}|${city}`;
 }
 
 /** Display tokens that must stay fully uppercase (from kebab service_id). */
@@ -147,6 +170,7 @@ export function buildExecutiveSummaryRows(items: QuoteItem[]): ExecutiveSummaryR
   }
 
   const rows: ExecutiveSummaryRow[] = [];
+  const labelKeys: string[] = [];
   for (const key of orderKeys) {
     const group = groups.get(key)!;
     const primary = group.find((i) => !isOneTimeLineDescription(i.description)) || group[0];
@@ -158,7 +182,8 @@ export function buildExecutiveSummaryRows(items: QuoteItem[]): ExecutiveSummaryR
       // Recompute so month-display formulas match amounts (not stale daily×days drift)
       amountExclGst += computeQuoteItemTotal(item);
       if (isOneTimeLineDescription(item.description)) {
-        if (oneTimeCharge <= 0) oneTimeCharge = item.rate;
+        // Design + P&F are separate lines — sum unit rates for ONE TIME CHARGE column
+        if (item.rate > 0) oneTimeCharge += item.rate;
       } else if (requiringCharge <= 0) {
         requiringCharge = item.rate;
       }
@@ -187,10 +212,12 @@ export function buildExecutiveSummaryRows(items: QuoteItem[]): ExecutiveSummaryR
       ? displayLine.quantity
       : (pfLine?.oneTimeQuantity ?? pfLine?.quantity ?? primary.quantity);
 
+    labelKeys.push(executiveServiceLabelKey(primary));
     rows.push({
       id: primary.id,
       serviceId,
       catalogServiceId: rawServiceId,
+      qtySlabKey: primary.qtySlabKey,
       quantity: summaryQty,
       oneTimeQuantity:
         pfLine?.oneTimeQuantity ??
@@ -211,7 +238,41 @@ export function buildExecutiveSummaryRows(items: QuoteItem[]): ExecutiveSummaryR
     });
   }
 
+  // SERVICE & LOCATION rowspan for consecutive packages of the same service
+  for (let i = 0; i < rows.length; ) {
+    let j = i + 1;
+    while (j < rows.length && labelKeys[j] === labelKeys[i]) j += 1;
+    const span = j - i;
+    rows[i].serviceRowSpan = span;
+    for (let k = i + 1; k < j; k += 1) rows[k].serviceRowSpan = 0;
+    i = j;
+  }
+
   return rows;
+}
+
+/**
+ * Split a service group's items into one package per qtySlabKey (or a single
+ * package when no qty slabs were selected). Used for separate Pricing Breakdown tables.
+ */
+export function splitItemsByQtySlabPackage(items: QuoteItem[]): QuoteItem[][] {
+  const visible = items.filter((i) => i.rate !== 0 || i.total !== 0);
+  if (!visible.length) return [];
+  const hasQtySlabs = visible.some((i) => !!i.qtySlabKey?.trim());
+  if (!hasQtySlabs) return [visible];
+
+  const groups = new Map<string, QuoteItem[]>();
+  const orderKeys: string[] = [];
+  for (const item of visible) {
+    const key = (item.qtySlabKey || '_default').trim().toLowerCase();
+    const list = groups.get(key);
+    if (list) list.push(item);
+    else {
+      groups.set(key, [item]);
+      orderKeys.push(key);
+    }
+  }
+  return orderKeys.map((k) => groups.get(k)!);
 }
 
 /** Line in the per-service Pricing Breakdown (DESCRIPTION / AMOUNT). */
@@ -285,17 +346,36 @@ function formatComponentTitleList(labels: string[]): string {
  * One-time formula using actual component names when they match the unit rate.
  * Prefers item-stored oneTimeComponents (after per-part edits).
  */
+function oneTimeTitleFromDescription(description: string): string | null {
+  const d = description.toLowerCase();
+  if (/\bdesign\b/.test(d)) return 'Design';
+  if (/\bprinting\b/.test(d) && /\b(fixing|mounting)\b/.test(d)) return 'Printing & Mounting';
+  if (/\bprinting\b/.test(d)) return 'Printing';
+  if (/\b(fixing|mounting)\b/.test(d)) return 'Mounting';
+  return null;
+}
+
 function buildOneTimeFormula(
   unitRate: number,
   qty: number,
   unitForFormula: string,
   pricing: Record<string, unknown> | undefined,
   storedComponents?: { label: string; amount: number }[],
+  lineDescription?: string,
 ): {
   titlePrefix: string;
   formula: string;
   components?: { label: string; amount: number }[];
 } {
+  const fromDesc = lineDescription ? oneTimeTitleFromDescription(lineDescription) : null;
+  // Design is its own quote field — never expand P&F component list against design_price
+  if (fromDesc === 'Design') {
+    return {
+      titlePrefix: 'Design',
+      formula: `${fmtBreakdownInr(unitRate)} (per qty) × ${qty} (${unitForFormula})`,
+    };
+  }
+
   const fromStore =
     storedComponents && storedComponents.length > 0
       ? storedComponents.filter((c) => c.amount > 0 && c.label.trim())
@@ -320,7 +400,7 @@ function buildOneTimeFormula(
   }
 
   return {
-    titlePrefix: 'Printing & Mounting',
+    titlePrefix: fromDesc || 'Printing & Mounting',
     formula: `${fmtBreakdownInr(unitRate)} (per qty) × ${qty} (${unitForFormula})`,
   };
 }
@@ -358,7 +438,7 @@ export function buildPricingBreakdownLines(items: QuoteItem[]): {
     const days = campaignDays(row);
 
     const displayItem = group.find((i) => !isOneTimeLineDescription(i.description));
-    const pfItem = group.find((i) => isOneTimeLineDescription(i.description));
+    const oneTimeItems = group.filter((i) => isOneTimeLineDescription(i.description));
 
     if (displayItem && (displayItem.rate > 0 || displayItem.total > 0)) {
       const rate = displayItem.rate > 0 ? displayItem.rate : (row.dailyRate ?? row.requiringCharge);
@@ -389,9 +469,10 @@ export function buildPricingBreakdownLines(items: QuoteItem[]): {
       subtotal += displayAmount;
     }
 
-    if (pfItem && (pfItem.rate > 0 || pfItem.total > 0)) {
+    for (const pfItem of oneTimeItems) {
+      if (!(pfItem.rate > 0 || pfItem.total > 0)) continue;
       const unitRate = pfItem.rate > 0 ? pfItem.rate : row.oneTimeCharge;
-      const oneTimeQty = row.oneTimeQuantity ?? qty;
+      const oneTimeQty = pfItem.oneTimeQuantity ?? pfItem.quantity ?? row.oneTimeQuantity ?? qty;
       const svc = resolveDbServiceForQuoteItem({
         serviceId: row.catalogServiceId || primary.serviceId || pfItem.serviceId,
         serviceName: primary.serviceName || pfItem.serviceName,
@@ -401,10 +482,11 @@ export function buildPricingBreakdownLines(items: QuoteItem[]): {
       const pricing = (svc?.metadata?.pricing || undefined) as Record<string, unknown> | undefined;
       const { titlePrefix, formula, components } = buildOneTimeFormula(
         unitRate,
-        row.oneTimeQuantity,
+        oneTimeQty,
         unitForFormula,
         pricing,
         pfItem.oneTimeComponents,
+        pfItem.description,
       );
 
       lines.push({

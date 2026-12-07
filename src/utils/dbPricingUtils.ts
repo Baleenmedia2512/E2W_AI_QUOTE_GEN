@@ -13,6 +13,7 @@ import {
   isSlabPricingService,
   listRateSlabs,
 } from './slabPricingUtils';
+import { applyQtySlab1ToMetadata, applyQtySlabToMetadata } from './qtySlabPricing';
 
 function isNaLike(value: unknown): boolean {
   if (value == null || value === '') return true;
@@ -31,8 +32,8 @@ function formatQtyUnitLabel(...candidates: Array<string | undefined | null>): st
 }
 
 function getMinQtyFromService(svc: DbService): number | undefined {
-  const m = svc.metadata || {};
-  // Vendor top-level only — never pricing.min_qty
+  const m = applyQtySlab1ToMetadata({ ...(svc.metadata || {}) });
+  // Vendor top-level / slab_1 only — never pricing.min_qty
   const raw =
     (m as { min_qty?: number | string }).min_qty ??
     (m as { min_quantity?: number | string }).min_quantity;
@@ -207,7 +208,8 @@ export { resolveDisplayUnitPricePerDay } from './marginUtils';
  * Duration math (× days vs 1 month) is handled in resolveQuoteLineDuration.
  */
 export function extractDbPricingFields(svc: DbService): DbPricingFields {
-  const m = svc.metadata || {};
+  // Prefer qty_slabs.slab_1 when present; else unchanged top-level pricing.
+  const m = applyQtySlab1ToMetadata({ ...(svc.metadata || {}) });
   const p = (m.pricing || {}) as Record<string, unknown>;
   const meta = m as Record<string, unknown>;
 
@@ -226,7 +228,8 @@ export function extractDbPricingFields(svc: DbService): DbPricingFields {
     productionPrice: sumOneTimeAddOns(p),
     unitPrice: 0,
     rentalPrice: 0,
-    designCost: 0,
+    // Selling design rate — separate quote line (not bundled into P&F)
+    designCost: readDbPrice(p.design_price, meta.design_price),
     combinedPrice: 0,
     totalPrice: 0,
     displayPeriod,
@@ -240,10 +243,10 @@ export function extractDbPricingFields(svc: DbService): DbPricingFields {
 }
 
 function hasQuotablePricingFromFields(f: DbPricingFields): boolean {
-  return f.displayPrice > 0 || f.productionPrice > 0;
+  return f.displayPrice > 0 || f.productionPrice > 0 || f.designCost > 0;
 }
 
-/** True when display and/or P&F rate can be read — or usable rate slabs exist. */
+/** True when display, P&F, and/or design rate can be read — or usable rate slabs exist. */
 export function hasQuotablePricing(svc: DbService): boolean {
   if (isSlabPricingService(svc)) return true;
   return hasQuotablePricingFromFields(extractDbPricingFields(svc));
@@ -255,8 +258,16 @@ function pricingCompletenessScore(svc: DbService): number {
   let score = 0;
   if (f.displayPrice > 0) score += 3;
   if (f.productionPrice > 0) score += 3;
+  if (f.designCost > 0) score += 3;
   if (!f.fromContentFallback) score += 5;
   return score;
+}
+
+/** Vendor design cost floor (top-level design_cost). */
+export function resolveDesignCostFloor(meta: Record<string, unknown>): number | null {
+  const pricing = (meta.pricing || {}) as Record<string, unknown>;
+  const n = readDbPrice(meta.design_cost, pricing.design_cost);
+  return n > 0 ? n : null;
 }
 
 /** When multiple chunks share a name, prefer the row with complete pricing metadata. */
@@ -273,6 +284,7 @@ export function pickPreferredDbService(candidates: DbService[]): DbService | nul
  * Build quote line items from vendor pricing:
  * - Display: raw display_price × qty × days (days from min_days / user)
  * - Printing & Fixing: one-time add-ons, no duration
+ * - Design: pricing.design_price as its own one-time line (never folded into P&F)
  * - Rate slabs (Theatre): one package line per selected slab key
  */
 export function buildLineItemsFromDbPricing(
@@ -281,6 +293,7 @@ export function buildLineItemsFromDbPricing(
   userMessage: string,
   sectionIndex: number,
   slabKeys?: string[],
+  qtySlabKey?: string,
 ): QuoteItem[] {
   if (isSlabPricingService(svc)) {
     const all = listRateSlabs(svc);
@@ -294,14 +307,25 @@ export function buildLineItemsFromDbPricing(
     return buildLineItemsFromSlabs(svc, keys, sectionIndex);
   }
 
-  const f = extractDbPricingFields(svc);
-  const m = svc.metadata || {};
+  // Apply selected RMS qty package (or default slab_1) before reading rates
+  const baseMeta = { ...(svc.metadata || {}) } as Record<string, unknown>;
+  const pricedMeta = qtySlabKey
+    ? applyQtySlabToMetadata(baseMeta, qtySlabKey)
+    : applyQtySlab1ToMetadata(baseMeta);
+  const pricedSvc: DbService = { ...svc, metadata: pricedMeta };
+
+  const f = extractDbPricingFields(pricedSvc);
+  const m = pricedSvc.metadata || {};
   const meta = m as DbMetadataLike;
-  const structured = buildStructuredServiceHeading(svc);
-  const serviceName = structured || formatServiceDisplayName(svc);
-  const minQty = getMinQtyFromService(svc) ?? undefined;
+  const structured = buildStructuredServiceHeading(pricedSvc);
+  const serviceName = structured || formatServiceDisplayName(pricedSvc);
+  const minQty = getMinQtyFromService(pricedSvc) ?? undefined;
   const items: QuoteItem[] = [];
   let lineIndex = 0;
+  const appliedQtySlab =
+    typeof (m as { qty_slab_applied?: unknown }).qty_slab_applied === 'string'
+      ? String((m as { qty_slab_applied: string }).qty_slab_applied).trim().toLowerCase()
+      : qtySlabKey?.trim().toLowerCase() || undefined;
 
   const mkId = () => `${sectionIndex}-${lineIndex++}`;
 
@@ -313,12 +337,19 @@ export function buildLineItemsFromDbPricing(
   const hasDisplayPrice = f.displayPrice > 0;
   let pfUnitCost = resolvePfCostFloor(m as Record<string, unknown>);
   const displayUnitCostPerDay = resolveDisplayUnitCostPerDay(m as Record<string, unknown>);
+  const designUnitCost = resolveDesignCostFloor(m as Record<string, unknown>);
   // P&F-only: cost often lives in display_unit_cost_per_day (Auto Full etc.)
   if ((pfUnitCost == null || pfUnitCost <= 0) && !hasDisplayPrice && displayUnitCostPerDay != null) {
     pfUnitCost = displayUnitCostPerDay;
   }
 
-  const addLine = (description: string, rate: number, qty: number, isRecurring: boolean) => {
+  const addLine = (
+    description: string,
+    rate: number,
+    qty: number,
+    isRecurring: boolean,
+    vendorCostOverride?: number | null,
+  ) => {
     if (rate <= 0) return;
     const resolved = resolveQuoteLineDuration(
       { description },
@@ -326,9 +357,12 @@ export function buildLineItemsFromDbPricing(
       meta,
       serviceName,
     );
-    const vendorCost = isRecurring
-      ? (hasDisplayPrice ? displayUnitCostPerDay ?? undefined : pfUnitCost ?? undefined)
-      : (pfUnitCost ?? undefined);
+    const vendorCost =
+      vendorCostOverride != null && vendorCostOverride > 0
+        ? vendorCostOverride
+        : isRecurring
+          ? (hasDisplayPrice ? displayUnitCostPerDay ?? undefined : pfUnitCost ?? undefined)
+          : (pfUnitCost ?? undefined);
     const mediumLabel = String(
       (m as { medium?: string }).medium || serviceName || '',
     ).trim() || undefined;
@@ -340,7 +374,7 @@ export function buildLineItemsFromDbPricing(
     ).trim() || undefined;
     const vendorLabel = String(
       (m as { vendor_name?: string }).vendor_name
-      || svc.document_name
+      || pricedSvc.document_name
       || '',
     ).trim() || undefined;
     const gstPercentRaw = (m as { gst_percent?: unknown }).gst_percent;
@@ -358,8 +392,9 @@ export function buildLineItemsFromDbPricing(
       id: mkId(),
       title: serviceName,
       description,
-      serviceId: svc.service_id,
+      serviceId: pricedSvc.service_id,
       serviceName,
+      qtySlabKey: appliedQtySlab,
       quantity: qty,
       quantityUnit: unitLabel,
       rate,
@@ -401,8 +436,16 @@ export function buildLineItemsFromDbPricing(
     );
   }
 
-  // OLD Type B (campaign/unit) and Type C (rental/design/total) — disabled
-  // Quote pricing is display + P&F from vendor_rate_chunks only.
+  // Design selling price — own quote field (Design Only / add-on design charge)
+  if (f.designCost > 0) {
+    addLine(
+      `${serviceName} - Design Price`,
+      f.designCost,
+      quantity,
+      false,
+      designUnitCost,
+    );
+  }
 
   return items;
 }

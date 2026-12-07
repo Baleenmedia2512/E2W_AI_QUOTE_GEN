@@ -2,14 +2,17 @@ import React from 'react';
 import {
   Badge,
   Box,
+  Button,
   Container,
   HStack,
   Heading,
+  Icon,
   Image,
   Spacer,
   Text,
   VStack,
 } from '@chakra-ui/react';
+import { FiClock } from 'react-icons/fi';
 import { UserProfile } from '../UserProfile';
 import { useHistory } from 'react-router-dom';
 import { useAppStore } from '../../store';
@@ -83,6 +86,17 @@ export const Header: React.FC = () => {
             </VStack>
           </HStack>
           <Spacer />
+          <Button
+            leftIcon={<Icon as={FiClock} />}
+            size="sm"
+            variant="ghost"
+            color="gray.700"
+            fontWeight="600"
+            onClick={() => history.push('/history')}
+            _hover={{ bg: 'brand.50', color: 'brand.600' }}
+          >
+            History
+          </Button>
           <UserProfile />
         </HStack>
       </Container>
