@@ -194,6 +194,18 @@ const normalizeImageSrcs = (images: string[] = []) =>
 // Sub-components
 // ---------------------------------------------------------------------------
 
+/**
+ * Footer address on ONE logical line: every whitespace run (CR/LF, U+2028/2029, VT/FF,
+ * NBSP, tabs, repeated spaces) and literal "\n" text collapse to a single space, so
+ * hard line breaks saved in Company settings can't grow the footer past the page reserve.
+ */
+export function singleLineFooterAddress(address: string): string {
+  return String(address || '')
+    .replace(/\\r\\n|\\n|\\r/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /** Fixed footer on every page */
 const PageFooter: React.FC<{ company: TemplateData['company'] }> = ({ company }) => (
   <View style={s.footer} fixed>
@@ -210,7 +222,9 @@ const PageFooter: React.FC<{ company: TemplateData['company'] }> = ({ company })
       {company.address && (
         <View style={s.footerItem}>
           <Image style={s.footerIcon} src="/icons/pin.png" />
-          <Text style={s.footerText}>{company.address}</Text>
+          {/* Settings addresses may contain hard line breaks → footer grew to 4 lines and
+              overlapped the table. Keep it on the normal 1–2 line footer height. */}
+          <Text style={s.footerText}>{singleLineFooterAddress(company.address)}</Text>
         </View>
       )}
     </View>
@@ -797,33 +811,33 @@ const ExecutiveSummaryTablePage: React.FC<{
     );
   };
 
-  const renderRow = (row: ExecutiveSummaryRow, idx: number) => {
-    const packages = row.pdfPackageRows?.length ? row.pdfPackageRows : null;
-
-    // Multi qty-slab: one SERVICE cell spanning package rows (no mid horizontal line)
-    if (packages && packages.length > 1) {
+  const renderRow = (
+    row: ExecutiveSummaryRow,
+    idx: number,
+    prev?: ExecutiveSummaryRow,
+    next?: ExecutiveSummaryRow,
+  ) => {
+    // Multi qty-package service: each package is its own row (normal pagination),
+    // SERVICE & LOCATION is drawn once per page-run with no mid-cell line.
+    if (row.pdfGroupKey) {
+      const joinsPrev = Boolean(prev && prev.pdfGroupKey === row.pdfGroupKey);
+      const joinsNext = Boolean(next && next.pdfGroupKey === row.pdfGroupKey);
+      const isAlt = idx % 2 === 1;
       return (
-        <View key={row.id} style={s.tbodyServiceGroup} wrap={false}>
-          <View style={s.tbodyServiceSpanCell}>
-            <ServiceIdText id={row.serviceId} />
+        <View key={row.id} style={s.tbodyPackageRowShell} wrap={false}>
+          <View
+            style={[
+              s.tbodyCell,
+              s.colServiceId,
+              s.serviceIdCell,
+              ...(joinsPrev ? [] : [s.tbodyPackageServiceTop]),
+              ...(joinsNext ? [] : [s.tbodyPackageServiceBottom]),
+            ]}
+          >
+            {joinsPrev ? null : <ServiceIdText id={row.serviceId} />}
           </View>
-          <View style={s.tbodyPackageCol}>
-            {packages.map((pkg, pkgIdx) => {
-              const isAlt = (idx + pkgIdx) % 2 === 1;
-              const isLast = pkgIdx === packages.length - 1;
-              return (
-                <View
-                  key={pkg.id}
-                  style={[
-                    s.tbodyPackageInnerRow,
-                    ...(isLast ? [s.tbodyPackageInnerRowLast] : []),
-                    ...(isAlt ? [s.tbodyRowAlt] : []),
-                  ]}
-                >
-                  {renderPackageCells(pkg)}
-                </View>
-              );
-            })}
+          <View style={isAlt ? [s.tbodyPackageCells, s.tbodyRowAlt] : s.tbodyPackageCells}>
+            {renderPackageCells(row)}
           </View>
         </View>
       );
@@ -876,7 +890,12 @@ const ExecutiveSummaryTablePage: React.FC<{
     <View style={s.table} wrap={false}>
       {page.showTableHeader ? thead : null}
       {page.rows.map((unit, i) =>
-        renderRow(unit.data, globalRowOffset + page.rowStartIndex + i),
+        renderRow(
+          unit.data,
+          globalRowOffset + page.rowStartIndex + i,
+          page.rows[i - 1]?.data,
+          page.rows[i + 1]?.data,
+        ),
       )}
       {page.showTotals ? (
         <>

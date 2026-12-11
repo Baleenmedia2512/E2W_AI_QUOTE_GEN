@@ -138,7 +138,7 @@ const QuotePreview: React.FC<QuotePreviewProps> = ({ quote, onUpdate, onSave }) 
     const groupItems = localQuote?.items.filter((i) => {
       const a = (i.serviceId || i.serviceName || '').trim().toLowerCase();
       const b = (item.serviceId || item.serviceName || '').trim().toLowerCase();
-      if (a && b) return a === b;
+      if (a && b) return a === b && (i.qtySlabKey || '') === (item.qtySlabKey || '');
       return i.id === item.id;
     }) || [item];
 

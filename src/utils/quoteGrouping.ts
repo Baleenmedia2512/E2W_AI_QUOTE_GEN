@@ -68,11 +68,11 @@ export interface ExecutiveSummaryRow {
    */
   serviceRowSpan?: number;
   /**
-   * PDF pack/render only — leader row carries the full package group so
-   * SERVICE & LOCATION can span without a mid-cell horizontal rule (react-pdf
-   * has no HTML rowspan).
+   * PDF pack/render only — set on every row of a multi qty-package service
+   * (same value for the whole group). Rows still paginate individually; the
+   * renderer uses it to draw SERVICE & LOCATION once with no mid-cell rule.
    */
-  pdfPackageRows?: ExecutiveSummaryRow[];
+  pdfGroupKey?: string;
   quantity: number;
   /** Independent quantity used by Printing/Fixing/Mounting. */
   oneTimeQuantity: number;

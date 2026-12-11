@@ -37,6 +37,7 @@ import type { DbService } from './serviceResolver';
 import { resolveServiceIdFromCatalog } from './serviceResolver';
 import type { QuoteItem } from '../types/quote';
 import { parseSlabServiceId } from './slabPricingUtils';
+import { applyQtySlabToMetadata } from './qtySlabPricing';
 
 export {
   MIN_MARGIN_PERCENT,
@@ -194,8 +195,13 @@ export function getVendorEditFloors(svc: DbService): VendorEditFloors {
 /** Prefer catalog floors; fill gaps from costs stamped on the quote line at build time. */
 export function mergeFloorsWithQuoteItem(
   floors: VendorEditFloors,
-  item?: Pick<QuoteItem, 'vendorPfUnitCost' | 'vendorDisplayUnitCostPerDay' | 'serviceId'> | null,
-  allItems?: Array<Pick<QuoteItem, 'vendorPfUnitCost' | 'vendorDisplayUnitCostPerDay' | 'serviceId'>>,
+  item?: Pick<
+    QuoteItem,
+    'vendorPfUnitCost' | 'vendorDisplayUnitCostPerDay' | 'serviceId' | 'qtySlabKey'
+  > | null,
+  allItems?: Array<
+    Pick<QuoteItem, 'vendorPfUnitCost' | 'vendorDisplayUnitCostPerDay' | 'serviceId' | 'qtySlabKey'>
+  >,
 ): VendorEditFloors {
   let pfFromItem =
     item?.vendorPfUnitCost != null && item.vendorPfUnitCost > 0
@@ -211,6 +217,8 @@ export function mergeFloorsWithQuoteItem(
     const sid = item.serviceId.trim().toLowerCase();
     for (const other of allItems) {
       if ((other.serviceId || '').trim().toLowerCase() !== sid) continue;
+      // Never borrow another qty package's vendor cost stamp
+      if ((other.qtySlabKey || '') !== (item.qtySlabKey || '')) continue;
       if (!pfFromItem && other.vendorPfUnitCost != null && other.vendorPfUnitCost > 0) {
         pfFromItem = other.vendorPfUnitCost;
       }
@@ -249,8 +257,31 @@ export function mergeFloorsWithQuoteItem(
   return merged;
 }
 
-/** Resolve catalog row for a quote line (cache → optional service list). */
+/**
+ * Resolve catalog row for a quote line (cache → optional service list).
+ * When the line belongs to an RMS qty package (`qtySlabKey`), vendor floors / min qty /
+ * costs are taken from THAT package (slab_2 ≠ slab_1), not the base row.
+ */
 export function resolveDbServiceForQuoteItem(
+  item: {
+    serviceId?: string;
+    serviceName?: string;
+    description?: string;
+    city?: string;
+    qtySlabKey?: string;
+  },
+  services?: DbService[],
+): DbService | null {
+  const svc = resolveBaseDbServiceForQuoteItem(item, services);
+  const slabKey = item.qtySlabKey?.trim();
+  if (!svc || !slabKey) return svc;
+  const meta = (svc.metadata || {}) as Record<string, unknown>;
+  const applied = applyQtySlabToMetadata(meta, slabKey);
+  if (applied === meta) return svc;
+  return { ...svc, metadata: applied as DbService['metadata'] };
+}
+
+function resolveBaseDbServiceForQuoteItem(
   item: {
     serviceId?: string;
     serviceName?: string;
@@ -708,7 +739,14 @@ function recalcItemTotal(item: QuoteItem): QuoteItem {
  * Prefer serviceId+serviceName(+city) so Auto Full vs Auto Semi stay distinct even when
  * catalog service_id is missing or wrongly duplicated across medium types.
  */
-function groupKey(item: QuoteItem): string {
+export function groupKey(item: QuoteItem): string {
+  const base = baseGroupKey(item);
+  // Multi qty-package (RMS slab_1/slab_2…): each package edits independently.
+  const slab = item.qtySlabKey?.trim().toLowerCase();
+  return slab ? `${base}|${slab}` : base;
+}
+
+function baseGroupKey(item: QuoteItem): string {
   const sid = item.serviceId?.trim().toLowerCase() || '';
   const name = item.serviceName?.trim().toLowerCase() || '';
   const city = item.city?.trim().toLowerCase();

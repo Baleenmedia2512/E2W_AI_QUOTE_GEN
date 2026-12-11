@@ -62,6 +62,7 @@ async function resolveEditFloors(item: {
   serviceName?: string;
   description?: string;
   city?: string;
+  qtySlabKey?: string;
 }): Promise<VendorEditFloors> {
   const cacheLenBefore = getVendorRatesCache().length;
   let svc = resolveDbServiceForQuoteItem(item);
@@ -572,6 +573,7 @@ export const CorporateMinimal: React.FC<TemplateProps> = ({
           serviceName: primary.serviceName,
           description: primary.description,
           city: primary.city,
+          qtySlabKey: primary.qtySlabKey,
         }),
         primary,
         optimisticItems,
@@ -671,6 +673,7 @@ export const CorporateMinimal: React.FC<TemplateProps> = ({
           serviceName: primary.serviceName,
           description: primary.description,
           city: primary.city,
+          qtySlabKey: primary.qtySlabKey,
         }),
         primary,
         quote.items,

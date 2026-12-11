@@ -181,9 +181,18 @@ export function measureExecutiveSummaryRowHeight(
       minHeight: 38,
       borderTop: 1,
       borderBottom: 1,
-    }) - 3
+    }) - EXEC_ROW_MEASURE_TRIM
   );
 }
+
+/** Legacy trim on single rows (unchanged). */
+const EXEC_ROW_MEASURE_TRIM = 3;
+/**
+ * Multi qty-package rows are stacked back-to-back (5+ in a row), so the legacy −3
+ * trim adds up and the last row overlaps the footer. Real PDF row pitch measured
+ * ≈ raw measure, so package rows use the untrimmed height (+ small safety).
+ */
+const PACKAGE_ROW_EXTRA_PT = EXEC_ROW_MEASURE_TRIM + 1;
 
 export function measureCorporateMinimalChrome(args: {
   data: TemplateData;
@@ -306,8 +315,9 @@ export function measureCorporateMinimalChrome(args: {
 }
 
 /** Measure once per row id — O(n), no repeated work across pack passes.
- * Qty-slab packages that share SERVICE & LOCATION pack as one atomic unit
- * so PDF can render a single service cell (no mid-line) like the HTML UI.
+ * Every package row is its own unit (same pagination as normal rows). Rows of a
+ * multi qty-package service are tagged with `pdfGroupKey` so the renderer can
+ * draw SERVICE & LOCATION once without a mid-cell line.
  */
 export function measureExecutiveSummaryRows(
   rows: ExecutiveSummaryRow[],
@@ -327,12 +337,12 @@ export function measureExecutiveSummaryRows(
   for (let i = 0; i < rows.length; ) {
     const span = Math.max(1, rows[i].serviceRowSpan ?? 1);
     const group = rows.slice(i, i + span);
-    const height = group.reduce((sum, r) => sum + measureOne(r), 0);
-    const leader: ExecutiveSummaryRow =
-      group.length > 1
-        ? { ...group[0], pdfPackageRows: group, serviceRowSpan: group.length }
-        : group[0];
-    out.push({ id: leader.id, height, data: leader });
+    for (const r of group) {
+      const data: ExecutiveSummaryRow =
+        group.length > 1 ? { ...r, pdfGroupKey: group[0].id } : r;
+      const height = measureOne(r) + (group.length > 1 ? PACKAGE_ROW_EXTRA_PT : 0);
+      out.push({ id: r.id, height, data });
+    }
     i += span;
   }
   return out;

@@ -677,39 +677,31 @@ export const s = StyleSheet.create({
   },
 
   /**
-   * Qty-slab package group: one SERVICE & LOCATION cell + stacked rate rows
-   * (react-pdf has no rowspan — this matches HTML UI without a mid-cell line).
+   * Multi qty-package service rows (react-pdf has no rowspan). Same height model
+   * as tbodyRow (minHeight 38 + 1pt top + 1pt bottom) so pagination stays exact.
+   * The row rules live on the rate cells only; the SERVICE cell draws just the
+   * outer top/bottom of the group, so there is no line through the service name.
    */
-  tbodyServiceGroup: {
+  tbodyPackageRowShell: {
     flexDirection: 'row',
+  },
+  tbodyPackageCells: {
+    flexDirection: 'row',
+    flexGrow: 1,
+    flexShrink: 1,
+    minHeight: 38,
     borderTopWidth: 1,
     borderTopColor: C.tableRowBorder,
     borderBottomWidth: 1,
     borderBottomColor: C.tableRowBorder,
   },
-  tbodyServiceSpanCell: {
-    width: 100,
-    textAlign: 'left',
-    alignItems: 'flex-start',
-    justifyContent: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 4,
-    borderRightWidth: 0.6,
-    borderRightColor: '#c1d2e3',
+  tbodyPackageServiceTop: {
+    borderTopWidth: 1,
+    borderTopColor: C.tableRowBorder,
   },
-  tbodyPackageCol: {
-    flexDirection: 'column',
-    flexGrow: 1,
-    flexShrink: 1,
-  },
-  tbodyPackageInnerRow: {
-    flexDirection: 'row',
-    minHeight: 38,
+  tbodyPackageServiceBottom: {
     borderBottomWidth: 1,
     borderBottomColor: C.tableRowBorder,
-  },
-  tbodyPackageInnerRowLast: {
-    borderBottomWidth: 0,
   },
 
   /** Row of kebab segments that wrap inside the column */
@@ -1255,14 +1247,19 @@ export const s = StyleSheet.create({
   footerContent: {
     flexDirection: 'row',
     justifyContent: 'center',
-    flexWrap: 'nowrap',
-    gap: 12,                 // 16px × 0.75
+    // Website + long address no longer fit one line → address drops to the next
+    // centered line instead of running off the page (was clipping "600020").
+    flexWrap: 'wrap',
+    columnGap: 12,           // 16px × 0.75
+    rowGap: 2,
     marginBottom: 3,
   },
   footerItem: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,                  // 6px × 0.75
+    flexShrink: 1,
+    maxWidth: '100%',
   },
   footerIcon: {
     width: 9,
@@ -1271,6 +1268,7 @@ export const s = StyleSheet.create({
   footerText: {
     fontSize: PDF_FONT.footerText,             // CSS says 7px
     color: C.mutedText,
+    flexShrink: 1,
   },
   footerLink: {
     fontSize: PDF_FONT.footerLink,
